@@ -38,6 +38,23 @@ const VALID_CASE_STYLES: &[&str] = &[
     "Train-Case",
 ];
 
+impl Parse for CaseStyle {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let text = input.parse::<LitStr>()?;
+        let val = text.value();
+
+        val.as_str().parse().map_err(|_| {
+            syn::Error::new_spanned(
+                &text,
+                format!(
+                    "Unexpected case style for serialize_all: `{}`. Valid values are: `{:?}`",
+                    val, VALID_CASE_STYLES
+                ),
+            )
+        })
+    }
+}
+
 impl FromStr for CaseStyle {
     type Err = ();
 
@@ -58,23 +75,6 @@ impl FromStr for CaseStyle {
             "UPPERCASE" => CaseStyle::UpperCase,
             "Train-Case" => CaseStyle::TrainCase,
             _ => return Err(()),
-        })
-    }
-}
-
-impl Parse for CaseStyle {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        let text = input.parse::<LitStr>()?;
-        let val = text.value();
-
-        val.as_str().parse().map_err(|_| {
-            syn::Error::new_spanned(
-                &text,
-                format!(
-                    "Unexpected case style for serialize_all: `{}`. Valid values are: `{:?}`",
-                    val, VALID_CASE_STYLES
-                ),
-            )
         })
     }
 }
@@ -115,13 +115,57 @@ impl CaseStyleHelpers for Ident {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_convert_case() {
+        let id = Ident::new("test_me", proc_macro2::Span::call_site());
+        assert_eq!("testMe", id.convert_case(Some(CaseStyle::CamelCase)));
+        assert_eq!("TestMe", id.convert_case(Some(CaseStyle::PascalCase)));
+        assert_eq!("Test-Me", id.convert_case(Some(CaseStyle::TrainCase)));
+    }
+
+    #[test]
+    fn test_impl_from_str_for_case_style_pascal_case() {
+        use CaseStyle::*;
+        let f = CaseStyle::from_str;
+
+        assert_eq!(PascalCase, f("PascalCase").unwrap());
+        assert_eq!(PascalCase, f("camel_case").unwrap());
+
+        assert_eq!(CamelCase, f("camelCase").unwrap());
+
+        assert_eq!(SnakeCase, f("snake_case").unwrap());
+        assert_eq!(SnakeCase, f("snek_case").unwrap());
+
+        assert_eq!(KebabCase, f("kebab-case").unwrap());
+        assert_eq!(KebabCase, f("kebab_case").unwrap());
+
+        assert_eq!(ScreamingKebabCase, f("SCREAMING-KEBAB-CASE").unwrap());
+
+        assert_eq!(ShoutySnakeCase, f("SCREAMING_SNAKE_CASE").unwrap());
+        assert_eq!(ShoutySnakeCase, f("shouty_snake_case").unwrap());
+        assert_eq!(ShoutySnakeCase, f("shouty_snek_case").unwrap());
+
+        assert_eq!(LowerCase, f("lowercase").unwrap());
+
+        assert_eq!(UpperCase, f("UPPERCASE").unwrap());
+
+        assert_eq!(TitleCase, f("title_case").unwrap());
+
+        assert_eq!(MixedCase, f("mixed_case").unwrap());
+    }
+}
+
 /// heck doesn't treat numbers as new words, but this function does.
 /// E.g. for input `Hello2You`, heck would output `hello2_you`, and snakify would output `hello_2_you`.
 pub fn snakify(s: &str) -> String {
     let mut output: Vec<char> = s.to_string().to_snake_case().chars().collect();
     let mut num_starts = vec![];
     for (pos, c) in output.iter().enumerate() {
-        if c.is_digit(10) && pos != 0 && !output[pos - 1].is_digit(10) {
+        if c.is_ascii_digit() && pos != 0 && !output[pos - 1].is_ascii_digit() {
             num_starts.push(pos);
         }
     }

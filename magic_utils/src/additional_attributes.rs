@@ -2,7 +2,7 @@
 //!
 //! ## Attributes on Enums
 //!
-//! Magic-Utils supports several custom attributes to modify the generated code. At the enum level, the following attributes are supported:
+//! Magic utils supports several custom attributes to modify the generated code. At the enum level, the following attributes are supported:
 //!
 //! - `#[magic(serialize_all = "case_style")]` attribute can be used to change the case used when serializing to and deserializing
 //!   from strings. This feature is enabled by [withoutboats/heck](https://github.com/withoutboats/heck) and supported case styles are:
@@ -20,9 +20,9 @@
 //!   - `Train-Case`
 //!
 //!   ```rust
-//!   use magic_utils_macros;
+//!   use magic_utils;
 //!
-//!   #[derive(Debug, Eq, PartialEq, magic_utils_macros::Display)]
+//!   #[derive(Debug, Eq, PartialEq, magic_utils::Display)]
 //!   #[magic(serialize_all = "snake_case")]
 //!   enum Brightness {
 //!       DarkBlack,
@@ -73,6 +73,12 @@
 //!     ```
 //!     The plugin will fail if the data doesn't implement From<&str>. You can only have one `default`
 //!     on your enum.
+//!
+//! - `transparent`: Signals that the inner field's implementation should be used, instead of generating
+//!    one for this variant. Only applicable to enum variants with a single field. Compatible with the
+//!    `AsRefStr`, `Display` and `IntoStaticStr` derive macros. Note that `IntoStaticStr` has a few restrictions,
+//!    the value must be `'static` and `const_into_str` is not supported in combination with `transparent` b/c
+//!    transparent relies on a call on `From::from(variant)`.
 //!
 //! - `disabled`: removes variant from generated code.
 //!

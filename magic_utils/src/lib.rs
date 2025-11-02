@@ -1,4 +1,7 @@
 //! # Magic Utils
+//!
+//! Magic Utils is a set of macros and traits for working with
+//! enums and strings easier in Rust.
 
 mod additional_attributes;
 

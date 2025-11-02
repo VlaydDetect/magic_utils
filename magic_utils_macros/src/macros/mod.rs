@@ -1,3 +1,14 @@
+pub(crate) mod enum_count;
+pub(crate) mod enum_discriminants;
+pub(crate) mod enum_is;
+pub(crate) mod enum_iter;
+pub(crate) mod enum_messages;
+pub(crate) mod enum_properties;
+pub(crate) mod enum_table;
+pub(crate) mod enum_try_as;
+pub(crate) mod enum_variant_array;
+pub(crate) mod enum_variant_names;
+pub(crate) mod from_repr;
 mod strings;
 
 pub use self::strings::as_ref_str;
