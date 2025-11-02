@@ -1,4 +1,9 @@
 //! # Magic Utils
+//!
+//! Magic Utils is a set of macros and traits for working with
+//! enums and strings easier in Rust.
+
+#![recursion_limit = "128"]
 
 extern crate proc_macro;
 
@@ -9,15 +14,15 @@ use proc_macro2::TokenStream;
 use std::env;
 use syn::DeriveInput;
 
-fn debug_print_generated(ast: &DeriveInput, tokens: &TokenStream) {
+fn debug_print_generated(ast: &DeriveInput, toks: &TokenStream) {
     let debug = env::var("MAGIC_UTILS_DEBUG");
     if let Ok(s) = debug {
         if s == "1" {
-            println!("{tokens}");
+            println!("{}", toks);
         }
 
         if ast.ident == s {
-            println!("{tokens}");
+            println!("{}", toks);
         }
     }
 }
@@ -44,14 +49,16 @@ fn debug_print_generated(ast: &DeriveInput, tokens: &TokenStream) {
 /// rather than just assume it will be faster. With SIMD + pipelining, linear string search (aka memcmp)
 /// can be very fast for enums with a surprisingly large number of enum variants.
 ///
-/// The default error type is `magic::ParseError`. This can be overridden by applying both the
+/// The default error type is `magic_utils::ParseError`. This can be overriden by applying both the
 /// `parse_err_ty` and `parse_err_fn` attributes at the type level.  `parse_error_fn` should be a
-/// function that accepts an `&str` and returns the type `parse_error_ty`.
+/// function that accepts an `&str` and returns the type `parse_error_ty`. See
+/// [this test case]
+/// for an example.
 ///
 /// # Example how to use `EnumString`
 /// ```
 /// use std::str::FromStr;
-/// use magic_utils::EnumString;
+/// use magic_utils_macros::EnumString;
 ///
 /// #[derive(Debug, PartialEq, EnumString)]
 /// enum Color {
@@ -69,7 +76,7 @@ fn debug_print_generated(ast: &DeriveInput, tokens: &TokenStream) {
 ///     #[magic(disabled)]
 ///     Yellow,
 ///
-///     // We can make the comparison case-insensitive (however Unicode is not supported at the moment)
+///     // We can make the comparison case insensitive (however Unicode is not supported at the moment)
 ///     #[magic(ascii_case_insensitive)]
 ///     Black,
 /// }
@@ -109,10 +116,11 @@ fn debug_print_generated(ast: &DeriveInput, tokens: &TokenStream) {
 #[proc_macro_derive(EnumString, attributes(magic))]
 pub fn from_string(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
-    let tokens =
+
+    let toks =
         macros::from_string::from_string_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
-    debug_print_generated(&ast, &tokens);
-    tokens.into()
+    debug_print_generated(&ast, &toks);
+    toks.into()
 }
 
 /// Converts enum variants to `&'a str`, where `'a` is the lifetime of the input enum reference.
@@ -122,12 +130,12 @@ pub fn from_string(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// a `&str` instead of a `String` so you don't allocate any additional memory with each call.
 ///
 /// If you require a `&'static str`, you can use
-/// [`magic::IntoStaticStr`](crate::IntoStaticStr) instead.
+/// [`magic_utils::IntoStaticStr`](crate::IntoStaticStr) instead.
 ///
 /// ```
 /// // You need to bring the AsRef trait into scope to use it
 /// use std::convert::AsRef;
-/// use magic_utils::AsRefStr;
+/// use magic_utils_macros::AsRefStr;
 ///
 /// #[derive(AsRefStr, Debug)]
 /// enum Color {
@@ -184,10 +192,10 @@ pub fn from_string(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 pub fn as_ref_str(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
-    let tokens =
+    let toks =
         macros::as_ref_str::as_ref_str_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
-    debug_print_generated(&ast, &tokens);
-    tokens.into()
+    debug_print_generated(&ast, &toks);
+    toks.into()
 }
 
 /// Implements `magic_utils::VariantNames` which adds an associated constant `VARIANTS` which is a `'static` slice of discriminant names.
@@ -196,9 +204,12 @@ pub fn as_ref_str(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// This will respect the `serialize_all` attribute on the `enum` (like `#[magic(serialize_all = "snake_case")]`.
 ///
 /// ```
-/// use magic_utils::{EnumString, VariantNames};
+/// // import the macros needed
+/// use magic_utils_macros::{EnumString};
+/// // You need to import the trait, to have access to VARIANTS
+/// use magic_utils::VariantNames;
 ///
-/// #[derive(Debug, EnumString, VariantNames)]
+/// #[derive(Debug, EnumString, magic_utils_macros::VariantNames)]
 /// #[magic(serialize_all = "kebab-case")]
 /// enum Color {
 ///     Red,
@@ -212,10 +223,10 @@ pub fn as_ref_str(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 pub fn variant_names(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
-    let tokens = macros::enum_variant_names::enum_variant_names_inner(&ast)
+    let toks = macros::enum_variant_names::enum_variant_names_inner(&ast)
         .unwrap_or_else(|err| err.to_compile_error());
-    debug_print_generated(&ast, &tokens);
-    tokens.into()
+    debug_print_generated(&ast, &toks);
+    toks.into()
 }
 
 /// Adds a `'static` slice with all the Enum's variants.
@@ -257,7 +268,7 @@ pub fn static_variants_array(input: proc_macro::TokenStream) -> proc_macro::Toke
 /// The Rust `std` provides a blanket impl of the reverse direction - i.e. `impl Into<&'static str> for YourEnum`.
 ///
 /// ```
-/// use magic_utils::IntoStaticStr;
+/// use magic_utils_macros::IntoStaticStr;
 ///
 /// #[derive(IntoStaticStr)]
 /// enum State<'a> {
@@ -287,7 +298,7 @@ pub fn into_static_str(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
         &ast,
         &macros::as_ref_str::GenerateTraitVariant::From,
     )
-    .unwrap_or_else(|err| err.to_compile_error());
+        .unwrap_or_else(|err| err.to_compile_error());
     debug_print_generated(&ast, &toks);
     toks.into()
 }
@@ -310,7 +321,7 @@ pub fn into_static_str(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 ///    Note this means the variant will not "round trip" if you then deserialize the string.
 ///
 ///    ```rust
-///    #[derive(magic_utils::Display)]
+///    #[derive(magic_utils_macros::Display)]
 ///    pub enum Color {
 ///        #[magic(to_string = "saturation is {sat}")]
 ///        Red { sat: usize },
@@ -322,7 +333,7 @@ pub fn into_static_str(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 /// ```
 /// // You need to bring the ToString trait into scope to use it
 /// use std::string::ToString;
-/// use magic_utils::Display;
+/// use magic_utils_macros::Display;
 ///
 /// #[derive(Display, Debug)]
 /// enum Color {
@@ -362,9 +373,9 @@ pub fn into_static_str(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 pub fn display(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
-    let tokens = macros::display::display_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
-    debug_print_generated(&ast, &tokens);
-    tokens.into()
+    let toks = macros::display::display_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
+    debug_print_generated(&ast, &toks);
+    toks.into()
 }
 
 /// Creates a new type that iterates over the variants of an enum.
@@ -377,7 +388,8 @@ pub fn display(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// ```
 ///
 /// // You need to bring the trait into scope to use it!
-/// use magic_utils::{IntoEnumIterator, EnumIter};
+/// use magic_utils::IntoEnumIterator;
+/// use magic_utils_macros::EnumIter;
 ///
 /// #[derive(EnumIter, Debug, PartialEq)]
 /// enum Color {
@@ -414,7 +426,7 @@ pub fn enum_iter(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// ```
 ///
-/// use magic_utils::EnumIs;
+/// use magic_utils_macros::EnumIs;
 ///
 /// #[derive(EnumIs, Debug)]
 /// enum Color {
@@ -440,7 +452,7 @@ pub fn enum_is(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// These methods will only be generated for tuple-style variants, not for named or unit variants.
 ///
 /// ```
-/// use magic_utils::EnumTryAs;
+/// use magic_utils_macros::EnumTryAs;
 ///
 /// #[derive(EnumTryAs, Debug)]
 /// enum Message {
@@ -489,7 +501,7 @@ pub fn enum_try_as(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// # Example
 /// ```rust
-/// use magic_utils::EnumTable;
+/// use magic_utils_macros::EnumTable;
 ///
 /// #[derive(EnumTable)]
 /// enum Color {
@@ -543,7 +555,7 @@ pub fn enum_table(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// ```
 ///
-/// use magic_utils::FromRepr;
+/// use magic_utils_macros::FromRepr;
 ///
 /// #[derive(FromRepr, Debug, PartialEq)]
 /// enum Color {
@@ -573,7 +585,7 @@ pub fn enum_table(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// On versions of rust >= 1.46, the `from_repr` function is marked `const`.
 ///
 /// ```rust
-/// use magic_utils::FromRepr;
+/// use magic_utils_macros::FromRepr;
 ///
 /// #[derive(FromRepr, Debug, PartialEq)]
 /// #[repr(u8)]
@@ -604,7 +616,7 @@ pub fn from_repr(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 
 /// Add a verbose message to an enum variant.
 ///
-/// Encode strings into the enum itself. The `magic_utils::EmumMessage` macro implements the `magic_utils::EnumMessage` trait.
+/// Encode strings into the enum itself. The `magic_utils_macros::EmumMessage` macro implements the `magic_utils::EnumMessage` trait.
 /// `EnumMessage` looks for `#[magic(message="...")]` attributes on your variants.
 /// You can also provided a `detailed_message="..."` attribute to create a separate more detailed message than the first.
 ///
@@ -615,8 +627,9 @@ pub fn from_repr(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// ```
 /// // You need to bring the trait into scope to use it
 /// use magic_utils::EnumMessage;
+/// use magic_utils_macros;
 ///
-/// #[derive(EnumMessage, Debug)]
+/// #[derive(magic_utils_macros::EnumMessage, Debug)]
 /// #[allow(dead_code)]
 /// enum Color {
 ///     /// Danger color.
@@ -701,9 +714,11 @@ pub fn enum_messages(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 ///
 /// ```
 ///
+/// use magic_utils_macros;
+/// // bring the trait into scope
 /// use magic_utils::EnumProperty;
 ///
-/// #[derive(EnumProperty, Debug)]
+/// #[derive(magic_utils_macros::EnumProperty, Debug)]
 /// #[allow(dead_code)]
 /// enum Color {
 ///     #[magic(props(Red = "255", Blue = "255", Green = "255"))]
@@ -760,7 +775,7 @@ pub fn enum_properties(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 /// // Bring trait into scope
 /// use std::str::FromStr;
 /// use magic_utils::{IntoEnumIterator, EnumMessage as _};
-/// use magic_utils::{EnumDiscriminants, EnumIter, EnumString, EnumMessage};
+/// use magic_utils_macros::{EnumDiscriminants, EnumIter, EnumString, EnumMessage};
 ///
 /// #[derive(Debug)]
 /// struct NonDefault;
@@ -820,11 +835,11 @@ pub fn enum_properties(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 /// visibility of the parent enum it was generated from.
 ///
 /// ```
-/// use magic_utils::EnumDiscriminants;
+/// use magic_utils_macros::EnumDiscriminants;
 ///
 /// // You can set the visibility of the generated enum using the `#[magic_discriminants(vis(..))]` attribute:
 /// mod inner {
-///     use magic_utils::EnumDiscriminants;
+///     use magic_utils_macros::EnumDiscriminants;
 ///
 ///     # #[allow(dead_code)]
 ///     #[derive(Debug, EnumDiscriminants)]
@@ -859,7 +874,7 @@ pub fn enum_discriminants(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 ///
 /// ```
 /// use magic_utils::{EnumCount, IntoEnumIterator};
-/// use magic_utils::{EnumCount as EnumCountMacro, EnumIter};
+/// use magic_utils_macros::{EnumCount as EnumCountMacro, EnumIter};
 ///
 /// #[derive(Debug, EnumCountMacro, EnumIter)]
 /// enum Week {
