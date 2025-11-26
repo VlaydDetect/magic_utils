@@ -40,6 +40,7 @@ pub mod kw {
     custom_keyword!(default_with);
     custom_keyword!(props);
     custom_keyword!(ascii_case_insensitive);
+    custom_keyword!(into);
 }
 
 pub enum EnumMeta {
@@ -221,6 +222,9 @@ pub enum VariantMeta {
         _kw: kw::props,
         props: Vec<(LitStr, Lit)>,
     },
+    Into {
+        kw: kw::into,
+    }
 }
 
 impl Parse for VariantMeta {
@@ -277,6 +281,11 @@ impl Parse for VariantMeta {
                     .into_iter()
                     .map(|Prop(k, v)| (LitStr::new(&k.to_string(), k.span()), v))
                     .collect(),
+            })
+        } else if lookahead.peek(kw::into) {
+            let kw = input.parse()?;
+            Ok(VariantMeta::Into {
+                kw,
             })
         } else {
             Err(lookahead.error())

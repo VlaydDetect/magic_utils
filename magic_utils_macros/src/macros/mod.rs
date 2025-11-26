@@ -10,7 +10,8 @@ pub(crate) mod enum_variant_array;
 pub(crate) mod enum_variant_names;
 pub(crate) mod from_repr;
 mod strings;
+pub(crate) mod into_variants;
 
-pub use self::strings::as_ref_str;
-pub use self::strings::display;
-pub use self::strings::from_string;
+pub(crate) use self::strings::as_ref_str;
+pub(crate) use self::strings::display;
+pub(crate) use self::strings::from_string;

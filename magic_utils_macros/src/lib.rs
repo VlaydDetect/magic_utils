@@ -743,7 +743,6 @@ pub fn enum_messages(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// );
 /// assert_eq!("My color is Red. It\'s RGB is 255,0,0", &display);
 /// ```
-
 #[proc_macro_derive(EnumProperty, attributes(magic))]
 pub fn enum_properties(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
@@ -896,6 +895,50 @@ pub fn enum_count(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
     let toks =
         macros::enum_count::enum_count_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
+    debug_print_generated(&ast, &toks);
+    toks.into()
+}
+
+/// Generate a std::convert::From<T> implementations for tuple-variants with a single unique element.
+///
+/// By default, implementations are generated for all variants containing a tuple with one element.
+/// These tuple elements must be unique for all such variants.
+///
+/// ```
+/// use magic_utils_macros::IntoVariants;
+///
+/// #[derive(Debug, PartialEq, IntoVariants)]
+/// enum A {
+///     UnitVariant,
+///     Str(String),
+///     Int(i32),
+///     StructVariant { a: String, b: String },
+/// }
+///
+/// assert_eq!(Into::<A>::into("ABC".to_string()), A::Str("ABC".to_string()));
+/// assert_eq!(Into::<A>::into(13), A::Int(13));
+/// ```
+///
+/// Note, you can use #[magic(from)] variant attribute to mark variants for which implementation should be generated.
+///
+/// ```
+/// use magic_utils_macros::IntoVariants;
+///
+/// #[derive(Debug, PartialEq, IntoVariants)]
+/// enum A {
+///     UnitVariant,
+///     #[magic(into)]
+///     Str(String),
+///     Int(i32),
+///     StructVariant { a: String, b: String },
+/// }
+///
+/// assert_eq!(Into::<A>::into("ABC".to_string()), A::Str("ABC".to_string()));
+/// ```
+#[proc_macro_derive(IntoVariants, attributes(magic))]
+pub fn into_variants(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let ast = syn::parse_macro_input!(input as DeriveInput);
+    let toks = macros::into_variants::into_variants_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
     debug_print_generated(&ast, &toks);
     toks.into()
 }

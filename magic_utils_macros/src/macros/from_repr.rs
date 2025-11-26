@@ -10,7 +10,7 @@ pub fn from_repr_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
     let (impl_generics, ty_generics, where_clause) = gen.split_for_impl();
     let vis = &ast.vis;
 
-    let mut discriminant_type: Type = syn::parse("usize".parse().unwrap()).unwrap();
+    let mut discriminant_type: Type = syn::parse("usize".parse().unwrap())?;
     if let Some(type_path) = ast
         .get_type_properties()
         .ok()

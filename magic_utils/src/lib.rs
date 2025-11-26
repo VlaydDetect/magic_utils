@@ -216,5 +216,6 @@ document_macro_rexports! {
     VariantNames,
     FromRepr,
     IntoStaticStr,
-    VariantArray
+    VariantArray,
+    IntoVariants
 }

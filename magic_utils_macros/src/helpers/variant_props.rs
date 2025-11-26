@@ -23,6 +23,7 @@ pub struct MagicVariantProperties {
     serialize: Vec<LitStr>,
     pub to_string: Option<LitStr>,
     ident: Option<Ident>,
+    pub into: Option<kw::into>,
 }
 
 impl MagicVariantProperties {
@@ -85,6 +86,7 @@ impl HasMagicVariantProperties for Variant {
         let mut default_with_kw = None;
         let mut to_string_kw = None;
         let mut ascii_case_insensitive_kw = None;
+        let mut into_kw = None;
         for meta in self.get_metadata()? {
             match meta {
                 VariantMeta::Message { value, kw } => {
@@ -159,6 +161,14 @@ impl HasMagicVariantProperties for Variant {
                 }
                 VariantMeta::Props { props, .. } => {
                     output.props.extend(props);
+                }
+                VariantMeta::Into { kw } => {
+                    if let Some(fst_kw) = into_kw {
+                        return Err(occurrence_error(fst_kw, kw, "into"));
+                    }
+
+                    into_kw = Some(kw);
+                    output.into = into_kw;
                 }
             }
         }
