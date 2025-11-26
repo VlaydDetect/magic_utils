@@ -1,15 +1,15 @@
 [package]
 name = "magic_utils"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 authors = ["Vlayd Detect"]
 
 [dependencies]
-magic_utils_macros = { path = "../magic_utils_macros", optional = true, version = "0.1.0" }
+magic_utils_macros = { path = "../magic_utils_macros", optional = true, version = "0.1.1" }
 phf = { version = "0.13.1", features = ["macros"], optional = true }
 
 [dev-dependencies]
-magic_utils_macros = { path = "../magic_utils_macros", version = "0.1.0" }
+magic_utils_macros = { path = "../magic_utils_macros", version = "0.1.1" }
 
 [features]
 default = ["derive"]

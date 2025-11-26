@@ -1,6 +1,6 @@
 [package]
 name = "magic_utils_macros"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 authors = ["Vlayd Detect"]
 
@@ -14,4 +14,4 @@ quote = "1"
 syn = { version = "2", features = ["parsing", "extra-traits"] }
 
 [dev-dependencies]
-magic_utils = { path = "../magic_utils", version = "0.1.0" }
+magic_utils = { path = "../magic_utils", version = "0.1.1" }
