@@ -54,8 +54,7 @@ pub fn into_variants_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
                         }
                     }
                 }
-                Fields::Named(_) => quote! {},
-                Fields::Unit => quote! {},
+                _ => quote! {}
             })
         }
     } else {

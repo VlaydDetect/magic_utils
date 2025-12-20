@@ -942,3 +942,32 @@ pub fn into_variants(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
     debug_print_generated(&ast, &toks);
     toks.into()
 }
+
+/// Implements an `PartialEq` trait for Enum -> Enum, Enum -> Variants and Variants -> Enum
+///
+/// ```
+/// use magic_utils_macros::EnumPartialEq;
+///
+/// #[derive(Debug, EnumPartialEq)]
+/// enum A {
+///     B(bool),
+///     I(i32),
+/// }
+///
+/// assert_eq!(A::B(true), true);
+/// assert_eq!(true, A::B(true));
+/// assert_eq!(A::I(10i32), 10i32);
+/// assert_eq!(10i32, A::I(10i32));
+///
+/// assert_ne!(A::B(true), 30i32);
+/// assert_ne!(30i32, A::B(true));
+/// assert_ne!(A::I(10i32), false);
+/// assert_ne!(false, A::I(10i32));
+/// ```
+#[proc_macro_derive(EnumPartialEq)]
+pub fn enum_partial_eq(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let ast = syn::parse_macro_input!(input as DeriveInput);
+    let toks = macros::enum_eq::enum_partial_eq_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
+    debug_print_generated(&ast, &toks);
+    toks.into()
+}

@@ -226,5 +226,6 @@ document_macro_rexports! {
     FromRepr,
     IntoStaticStr,
     VariantArray,
-    IntoVariants
+    IntoVariants,
+    EnumPartialEq
 }

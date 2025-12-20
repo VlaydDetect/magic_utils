@@ -11,6 +11,7 @@ pub(crate) mod enum_variant_names;
 pub(crate) mod from_repr;
 mod strings;
 pub(crate) mod into_variants;
+pub(crate) mod enum_eq;
 
 pub(crate) use self::strings::as_ref_str;
 pub(crate) use self::strings::display;
