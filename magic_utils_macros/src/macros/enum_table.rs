@@ -53,7 +53,13 @@ pub fn enum_table_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
                 disabled_ident, table_name
             );
             disabled_variants.push(disabled_ident);
-            disabled_matches.push(quote!(#name::#disabled_ident => panic!(#panic_message),));
+            let fields = match variant.fields {
+                Fields::Unit => quote!(),
+                Fields::Unnamed(_) => quote!((..)),
+                Fields::Named(_) => quote!({ .. }),
+            };
+            disabled_matches
+                .push(quote!(#name::#disabled_ident #fields => panic!(#panic_message),));
             continue;
         }
 
@@ -112,6 +118,16 @@ pub fn enum_table_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
     let doc_option_all = format!("Converts `{}<Option<T>>` into `Option<{0}<T>>`. Returns `Some` if all fields are `Some`, otherwise returns `None`.", table_name);
     let doc_result_all_ok = format!("Converts `{}<Result<T, E>>` into `Result<{0}<T>, E>`. Returns `Ok` if all fields are `Ok`, otherwise returns `Err`.", table_name);
 
+    let entry_count = pascal_idents.len();
+    let entries = pascal_idents.iter().zip(&snake_idents);
+    let shared_entries = entries
+        .clone()
+        .map(|(variant, field)| quote!((#name::#variant, &self.#field)));
+    let mutable_entries = entries
+        .clone()
+        .map(|(variant, field)| quote!((#name::#variant, &mut self.#field)));
+    let owned_entries = entries.map(|(variant, field)| quote!((#name::#variant, self.#field)));
+
     Ok(quote! {
         #[doc = #doc_comment]
         #[allow(
@@ -122,6 +138,7 @@ pub fn enum_table_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
             #(#snake_idents: T,)*
         }
 
+        #[automatically_derived]
         impl<T: Clone> #table_name<T> {
             #[doc = #doc_filled]
             #vis fn filled(value: T) -> #table_name<T> {
@@ -131,9 +148,11 @@ pub fn enum_table_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
+        #[automatically_derived]
         impl<T> #table_name<T> {
             #[doc = #doc_new]
             #[inline]
+            #[allow(clippy::too_many_arguments)]
             #vis fn new(
                 #(#snake_idents: T,)*
             ) -> #table_name<T> {
@@ -158,8 +177,48 @@ pub fn enum_table_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
               }
             }
 
+            /// Iterates over the enabled variants and their values in declaration order.
+            #vis fn iter(&self) -> ::core::array::IntoIter<(#name, &T), #entry_count> {
+                ::core::iter::IntoIterator::into_iter(self)
+            }
+
+            /// Iterates over the enabled variants and mutably borrows each value in declaration order.
+            #vis fn iter_mut(&mut self) -> ::core::array::IntoIter<(#name, &mut T), #entry_count> {
+                ::core::iter::IntoIterator::into_iter(self)
+            }
         }
 
+        #[automatically_derived]
+        impl<T> ::core::iter::IntoIterator for #table_name<T> {
+            type Item = (#name, T);
+            type IntoIter = ::core::array::IntoIter<Self::Item, #entry_count>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                ::core::iter::IntoIterator::into_iter([#(#owned_entries),*])
+            }
+        }
+
+        #[automatically_derived]
+        impl<'a, T> ::core::iter::IntoIterator for &'a #table_name<T> {
+            type Item = (#name, &'a T);
+            type IntoIter = ::core::array::IntoIter<Self::Item, #entry_count>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                ::core::iter::IntoIterator::into_iter([#(#shared_entries),*])
+            }
+        }
+
+        #[automatically_derived]
+        impl<'a, T> ::core::iter::IntoIterator for &'a mut #table_name<T> {
+            type Item = (#name, &'a mut T);
+            type IntoIter = ::core::array::IntoIter<Self::Item, #entry_count>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                ::core::iter::IntoIterator::into_iter([#(#mutable_entries),*])
+            }
+        }
+
+        #[automatically_derived]
         impl<T> ::core::ops::Index<#name> for #table_name<T> {
             type Output = T;
 
@@ -172,6 +231,7 @@ pub fn enum_table_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
+        #[automatically_derived]
         impl<T> ::core::ops::IndexMut<#name> for #table_name<T> {
             #[inline]
             fn index_mut(&mut self, idx: #name) -> &mut T {
@@ -182,6 +242,7 @@ pub fn enum_table_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
+        #[automatically_derived]
         impl<T> #table_name<::core::option::Option<T>> {
             #[doc = #doc_option_all]
             #[inline]
@@ -198,6 +259,7 @@ pub fn enum_table_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
+        #[automatically_derived]
         impl<T, E> #table_name<::core::result::Result<T, E>> {
             #[doc = #doc_result_all_ok]
             #[inline]

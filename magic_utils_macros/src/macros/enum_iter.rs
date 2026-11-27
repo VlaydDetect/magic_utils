@@ -44,7 +44,10 @@ pub fn enum_iter_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
         let params = match &variant.fields {
             Fields::Unit => quote! {},
             Fields::Unnamed(fields) => {
-                let defaults = ::core::iter::repeat_n(quote!(::core::default::Default::default()), fields.unnamed.len());
+                let defaults = ::core::iter::repeat_n(
+                    quote!(::core::default::Default::default()),
+                    fields.unnamed.len(),
+                );
                 quote! { (#(#defaults),*) }
             }
             Fields::Named(fields) => {
@@ -85,7 +88,7 @@ pub fn enum_iter_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
                 // We don't know if the variants implement debug themselves so the only thing we
                 // can really show is how many elements are left.
                 f.debug_struct(#iter_name_debug_struct)
-                    .field("len", &self.len())
+                    .field("len", &::core::iter::ExactSizeIterator::len(self))
                     .finish()
             }
         }
@@ -114,22 +117,22 @@ pub fn enum_iter_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
         }
 
         #[automatically_derived]
-        impl #impl_generics Iterator for #iter_name #ty_generics #where_clause {
+        impl #impl_generics ::core::iter::Iterator for #iter_name #ty_generics #where_clause {
             type Item = #name #ty_generics;
 
             #[inline]
-            fn next(&mut self) -> ::core::option::Option<<Self as Iterator>::Item> {
-                self.nth(0)
+            fn next(&mut self) -> ::core::option::Option<Self::Item> {
+                ::core::iter::Iterator::nth(self, 0)
             }
 
             #[inline]
             fn size_hint(&self) -> (usize, ::core::option::Option<usize>) {
                 let t = if self.idx + self.back_idx >= #variant_count { 0 } else { #variant_count - self.idx - self.back_idx };
-                (t, Some(t))
+                (t, ::core::option::Option::Some(t))
             }
 
             #[inline]
-            fn nth(&mut self, n: usize) -> ::core::option::Option<<Self as Iterator>::Item> {
+            fn nth(&mut self, n: usize) -> ::core::option::Option<Self::Item> {
                 let idx = self.idx + n + 1;
                 if idx + self.back_idx > #variant_count {
                     // We went past the end of the iterator. Freeze idx at #variant_count
@@ -145,17 +148,17 @@ pub fn enum_iter_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
         }
 
         #[automatically_derived]
-        impl #impl_generics ExactSizeIterator for #iter_name #ty_generics #where_clause {
+        impl #impl_generics ::core::iter::ExactSizeIterator for #iter_name #ty_generics #where_clause {
             #[inline]
             fn len(&self) -> usize {
-                self.size_hint().0
+                ::core::iter::Iterator::size_hint(self).0
             }
         }
 
         #[automatically_derived]
-        impl #impl_generics DoubleEndedIterator for #iter_name #ty_generics #where_clause {
+        impl #impl_generics ::core::iter::DoubleEndedIterator for #iter_name #ty_generics #where_clause {
             #[inline]
-            fn next_back(&mut self) -> ::core::option::Option<<Self as Iterator>::Item> {
+            fn next_back(&mut self) -> ::core::option::Option<Self::Item> {
                 let back_idx = self.back_idx + 1;
 
                 if self.idx + back_idx > #variant_count {
@@ -175,13 +178,13 @@ pub fn enum_iter_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
         impl #impl_generics ::core::iter::FusedIterator for #iter_name #ty_generics #where_clause { }
 
         #[automatically_derived]
-        impl #impl_generics Clone for #iter_name #ty_generics #where_clause {
+        impl #impl_generics ::core::clone::Clone for #iter_name #ty_generics #where_clause {
             #[inline]
             fn clone(&self) -> #iter_name #ty_generics {
                 #iter_name {
                     idx: self.idx,
                     back_idx: self.back_idx,
-                    marker: self.marker.clone(),
+                    marker: ::core::clone::Clone::clone(&self.marker),
                 }
             }
         }

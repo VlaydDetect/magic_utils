@@ -11,3 +11,6 @@ target/
 
 # RustRover
 .idea/
+
+# Local Graphify artifacts and cache
+/graphify-out/

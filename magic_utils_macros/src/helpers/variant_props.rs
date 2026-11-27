@@ -2,8 +2,10 @@ use std::default::Default;
 use syn::{Ident, Lit, LitStr, Variant};
 
 use super::case_style::{CaseStyle, CaseStyleHelpers};
-use super::metadata::{kw, VariantExt, VariantMeta};
+use super::metadata::{kw, MetadataField, VariantExt, VariantMeta};
 use super::occurrence_error;
+use super::serde_naming::SerdeVariantNames;
+use super::type_props::MagicTypeProperties;
 
 pub trait HasMagicVariantProperties {
     fn get_variant_properties(&self) -> syn::Result<MagicVariantProperties>;
@@ -20,6 +22,7 @@ pub struct MagicVariantProperties {
     pub detailed_message: Option<LitStr>,
     pub documentation: Vec<LitStr>,
     pub props: Vec<(LitStr, Lit)>,
+    pub metadata_fields: Option<(kw::meta, Vec<MetadataField>)>,
     serialize: Vec<LitStr>,
     pub to_string: Option<LitStr>,
     ident: Option<Ident>,
@@ -34,40 +37,65 @@ impl MagicVariantProperties {
 
     pub fn get_preferred_name(
         &self,
-        case_style: Option<CaseStyle>,
-        prefix: Option<&LitStr>,
-        suffix: Option<&LitStr>,
-    ) -> LitStr {
+        variant: &Variant,
+        props: &MagicTypeProperties,
+    ) -> syn::Result<LitStr> {
+        let serde = serde_names(variant, props)?;
         let mut output = self.to_string.as_ref().cloned().unwrap_or_else(|| {
             self.serialize
                 .iter()
                 .max_by_key(|s| s.value().len())
                 .cloned()
-                .unwrap_or_else(|| self.ident_as_str(case_style))
+                .or(serde.output)
+                .unwrap_or_else(|| self.ident_as_str(props.case_style))
         });
 
-        if let Some(prefix) = prefix {
+        if let Some(prefix) = &props.prefix {
             output = LitStr::new(&(prefix.value() + &output.value()), output.span());
         }
 
-        if let Some(suffix) = suffix {
+        if let Some(suffix) = &props.suffix {
             output = LitStr::new(&(output.value() + &suffix.value()), output.span());
         }
 
-        output
+        Ok(output)
     }
 
-    pub fn get_serializations(&self, case_style: Option<CaseStyle>) -> Vec<LitStr> {
+    pub fn get_serializations(
+        &self,
+        variant: &Variant,
+        props: &MagicTypeProperties,
+    ) -> syn::Result<Vec<LitStr>> {
+        let serde = serde_names(variant, props)?;
         let mut attrs = self.serialize.clone();
         if let Some(to_string) = &self.to_string {
             attrs.push(to_string.clone());
         }
 
         if attrs.is_empty() {
-            attrs.push(self.ident_as_str(case_style));
+            attrs.push(
+                serde
+                    .input
+                    .unwrap_or_else(|| self.ident_as_str(props.case_style)),
+            );
         }
 
-        attrs
+        for alias in serde.aliases {
+            if !attrs
+                .iter()
+                .any(|existing| existing.value() == alias.value())
+            {
+                attrs.push(alias);
+            }
+        }
+        Ok(attrs)
+    }
+}
+
+fn serde_names(variant: &Variant, props: &MagicTypeProperties) -> syn::Result<SerdeVariantNames> {
+    match &props.serde_naming {
+        Some(naming) => naming.variant_names(variant, props.case_style.is_none()),
+        None => Ok(SerdeVariantNames::default()),
     }
 }
 
@@ -87,6 +115,7 @@ impl HasMagicVariantProperties for Variant {
         let mut to_string_kw = None;
         let mut ascii_case_insensitive_kw = None;
         let mut into_kw = None;
+        let mut metadata_kw = None;
         for meta in self.get_metadata()? {
             match meta {
                 VariantMeta::Message { value, kw } => {
@@ -161,6 +190,12 @@ impl HasMagicVariantProperties for Variant {
                 }
                 VariantMeta::Props { props, .. } => {
                     output.props.extend(props);
+                }
+                VariantMeta::Metadata { kw, fields } => {
+                    if let Some(first) = metadata_kw.replace(kw) {
+                        return Err(occurrence_error(first, kw, "meta"));
+                    }
+                    output.metadata_fields = Some((kw, fields));
                 }
                 VariantMeta::Into { kw } => {
                     if let Some(fst_kw) = into_kw {

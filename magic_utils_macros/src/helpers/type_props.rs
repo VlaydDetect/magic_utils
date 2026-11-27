@@ -1,11 +1,11 @@
 use proc_macro2::TokenStream;
-use quote::quote;
 use std::default::Default;
-use syn::{parse_quote, DeriveInput, Ident, LitStr, Path, Visibility};
+use syn::{parse_quote, DeriveInput, Ident, LitStr, Meta, Path, Visibility};
 
 use super::case_style::CaseStyle;
-use super::metadata::{DeriveInputExt, EnumDiscriminantsMeta, EnumMeta};
+use super::metadata::{kw, DeriveInputExt, EnumDiscriminantsMeta, EnumMeta, LookupField};
 use super::occurrence_error;
+use super::serde_naming::SerdeNaming;
 
 pub trait HasTypeProperties {
     fn get_type_properties(&self) -> syn::Result<MagicTypeProperties>;
@@ -20,14 +20,18 @@ pub struct MagicTypeProperties {
     pub crate_module_path: Option<Path>,
     pub discriminant_derives: Vec<Path>,
     pub discriminant_name: Option<Ident>,
-    pub discriminant_others: Vec<TokenStream>,
+    pub discriminant_others: Vec<Meta>,
     pub discriminant_vis: Option<Visibility>,
     pub use_phf: bool,
     pub prefix: Option<LitStr>,
     pub suffix: Option<LitStr>,
     pub enum_repr: Option<TokenStream>,
     pub const_into_str: bool,
-    pub discriminant_docs: Vec<LitStr>,
+    pub infallible: Option<kw::infallible>,
+    pub strict_aliases: Option<kw::strict_aliases>,
+    pub serde_naming: Option<SerdeNaming>,
+    pub metadata_record: Option<Path>,
+    pub lookup: Option<LookupField>,
 }
 
 impl HasTypeProperties for DeriveInput {
@@ -46,6 +50,9 @@ impl HasTypeProperties for DeriveInput {
         let mut prefix_kw = None;
         let mut suffix_kw = None;
         let mut const_into_str = None;
+        let mut serde_kw = None;
+        let mut metadata_kw = None;
+        let mut lookup_kw = None;
 
         for meta in magic_meta {
             match meta {
@@ -124,7 +131,37 @@ impl HasTypeProperties for DeriveInput {
                     const_into_str = Some(kw);
                     output.const_into_str = true;
                 }
+                EnumMeta::Infallible(kw) => {
+                    if let Some(first) = output.infallible.replace(kw) {
+                        return Err(occurrence_error(first, kw, "infallible"));
+                    }
+                }
+                EnumMeta::StrictAliases(kw) => {
+                    if let Some(first) = output.strict_aliases.replace(kw) {
+                        return Err(occurrence_error(first, kw, "strict_aliases"));
+                    }
+                }
+                EnumMeta::Serde(kw) => {
+                    if let Some(first) = serde_kw.replace(kw) {
+                        return Err(occurrence_error(first, kw, "serde"));
+                    }
+                }
+                EnumMeta::Metadata { kw, record } => {
+                    if let Some(first) = metadata_kw.replace(kw) {
+                        return Err(occurrence_error(first, kw, "metadata"));
+                    }
+                    output.metadata_record = Some(record);
+                }
+                EnumMeta::Lookup { kw, lookup } => {
+                    if let Some(first) = lookup_kw.replace(kw) {
+                        return Err(occurrence_error(first, kw, "lookup"));
+                    }
+                    output.lookup = Some(lookup);
+                }
             }
+        }
+        if serde_kw.is_some() {
+            output.serde_naming = Some(SerdeNaming::from_attrs(&self.attrs)?);
         }
 
         let mut name_kw = None;
@@ -150,12 +187,7 @@ impl HasTypeProperties for DeriveInput {
                     vis_kw = Some(kw);
                     output.discriminant_vis = Some(vis);
                 }
-                EnumDiscriminantsMeta::Doc { doc, .. } => {
-                    output.discriminant_docs.push(doc);
-                }
-                EnumDiscriminantsMeta::Other { path, nested } => {
-                    output.discriminant_others.push(quote! { #path(#nested) });
-                }
+                EnumDiscriminantsMeta::Other(meta) => output.discriminant_others.push(meta),
             }
         }
 

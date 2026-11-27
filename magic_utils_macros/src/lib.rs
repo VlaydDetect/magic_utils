@@ -50,8 +50,9 @@ fn debug_print_generated(ast: &DeriveInput, toks: &TokenStream) {
 /// can be very fast for enums with a surprisingly large number of enum variants.
 ///
 /// The default error type is `magic_utils::ParseError`. This can be overriden by applying both the
-/// `parse_err_ty` and `parse_err_fn` attributes at the type level.  `parse_error_fn` should be a
-/// function that accepts an `&str` and returns the type `parse_error_ty`. See
+/// `parse_err_ty` and `parse_err_fn` attributes at the type level. The function must accept an
+/// `&str` and return `parse_err_ty`. With `#[magic(default)]`, the fallback captures unknown input,
+/// so `parse_err_ty` can be supplied on its own. See
 /// [this test case]
 /// for an example.
 ///
@@ -113,7 +114,7 @@ fn debug_print_generated(ast: &DeriveInput, toks: &TokenStream) {
 /// let color_variant = Color::from_str("bLACk").unwrap();
 /// assert_eq!(Color::Black, color_variant);
 /// ```
-#[proc_macro_derive(EnumString, attributes(magic))]
+#[proc_macro_derive(EnumString, attributes(magic, serde))]
 pub fn from_string(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
@@ -188,7 +189,7 @@ pub fn from_string(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// assert_eq!("redred.rs", ColorWithSuffix::Red.as_ref());
 /// assert_eq!("Green.rs", ColorWithSuffix::Green.as_ref());
 /// ```
-#[proc_macro_derive(AsRefStr, attributes(magic))]
+#[proc_macro_derive(AsRefStr, attributes(magic, serde))]
 pub fn as_ref_str(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
@@ -219,12 +220,66 @@ pub fn as_ref_str(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// }
 /// assert_eq!(["red", "blue", "yellow", "rebecca-purple"], Color::VARIANTS);
 /// ```
-#[proc_macro_derive(VariantNames, attributes(magic))]
+#[proc_macro_derive(VariantNames, attributes(magic, serde))]
 pub fn variant_names(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
     let toks = macros::enum_variant_names::enum_variant_names_inner(&ast)
         .unwrap_or_else(|err| err.to_compile_error());
+    debug_print_generated(&ast, &toks);
+    toks.into()
+}
+
+/// Derives structural metadata using the Rust names of all compiled variants.
+///
+/// ```
+/// use magic_utils::{EnumMetadata, VariantMetadata};
+///
+/// #[derive(VariantMetadata)]
+/// enum Status {
+///     Ready,
+///     /// Contains details about a failure.
+///     Failed(String),
+/// }
+///
+/// assert_eq!(Status::enum_name(), "Status");
+/// assert_eq!(Status::VARIANT_NAMES, &["Ready", "Failed"]);
+/// let status = Status::Failed("timeout".into());
+/// assert_eq!(status.variant_index(), 1);
+/// assert_eq!(status.variant_info().description(), Some("Contains details about a failure."));
+/// ```
+#[proc_macro_derive(VariantMetadata, attributes(magic))]
+pub fn variant_metadata(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let ast = syn::parse_macro_input!(input as DeriveInput);
+    let toks = macros::enum_metadata::variant_metadata_inner(&ast)
+        .unwrap_or_else(|error| error.to_compile_error());
+    debug_print_generated(&ast, &toks);
+    toks.into()
+}
+
+/// Derives lookup methods over a unique field in `VariantMetadata` records.
+///
+/// ```
+/// use magic_utils::{EnumLookup, TypedVariantMetadata, VariantMetadata};
+///
+/// struct StatusInfo { code: u16, message: &'static str }
+///
+/// #[derive(EnumLookup, VariantMetadata)]
+/// #[magic(metadata = StatusInfo, lookup(field = code, type = u16))]
+/// enum Status {
+///     #[magic(meta(code = 404, message = "Not Found"))]
+///     NotFound,
+/// }
+///
+/// assert_eq!(Status::from_code(404).unwrap().metadata().code, 404);
+/// assert_eq!(Status::lookup_by_code(404).unwrap().message, "Not Found");
+/// assert!(Status::lookup_by_code(200).is_none());
+/// ```
+#[proc_macro_derive(EnumLookup, attributes(magic))]
+pub fn enum_lookup(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let ast = syn::parse_macro_input!(input as DeriveInput);
+    let toks = macros::enum_lookup::enum_lookup_inner(&ast)
+        .unwrap_or_else(|error| error.to_compile_error());
     debug_print_generated(&ast, &toks);
     toks.into()
 }
@@ -290,7 +345,7 @@ pub fn static_variants_array(input: proc_macro::TokenStream) -> proc_macro::Toke
 ///
 /// verify_state(&"hello world".to_string());
 /// ```
-#[proc_macro_derive(IntoStaticStr, attributes(magic))]
+#[proc_macro_derive(IntoStaticStr, attributes(magic, serde))]
 pub fn into_static_str(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
@@ -298,7 +353,7 @@ pub fn into_static_str(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
         &ast,
         &macros::as_ref_str::GenerateTraitVariant::From,
     )
-        .unwrap_or_else(|err| err.to_compile_error());
+    .unwrap_or_else(|err| err.to_compile_error());
     debug_print_generated(&ast, &toks);
     toks.into()
 }
@@ -369,7 +424,7 @@ pub fn into_static_str(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 /// let purple = Color::Purple { sat: 10 };
 /// assert_eq!(String::from("purple with 10 saturation"), purple.to_string());
 /// ```
-#[proc_macro_derive(Display, attributes(magic))]
+#[proc_macro_derive(Display, attributes(magic, serde))]
 pub fn display(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
@@ -494,6 +549,9 @@ pub fn enum_try_as(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// * Your variants cannot have associated data. You can use `EnumDiscriminants` to generate an Enum with the same
 ///   names to work around this.
 ///
+/// `iter`, `iter_mut`, and `IntoIterator` yield `(variant, value)` pairs in declaration order.
+/// Variants marked `#[magic(disabled)]` have no table entry. Consuming the table moves its values.
+///
 /// # Stability
 ///
 /// Several people expressed interest in a data structure like this and pushed the PR through to completion, but the api
@@ -535,6 +593,35 @@ pub fn enum_table(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     toks.into()
 }
 
+/// Generates a compact set of the variants of a unit enum.
+///
+/// ```
+/// use magic_utils::EnumSet;
+///
+/// #[derive(EnumSet, Debug, PartialEq)]
+/// enum Permission { Read, Write }
+///
+/// let mut permissions = PermissionSet::new();
+/// assert!(permissions.insert(Permission::Write));
+/// assert!(permissions.contains(Permission::Write));
+/// assert_eq!(permissions.iter().collect::<Vec<_>>(), [Permission::Write]);
+/// ```
+///
+/// ```compile_fail
+/// use magic_utils::EnumSet;
+///
+/// #[derive(EnumSet)]
+/// enum Invalid { Value(String) }
+/// ```
+#[proc_macro_derive(EnumSet, attributes(magic))]
+pub fn enum_set(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let ast = syn::parse_macro_input!(input as DeriveInput);
+    let toks =
+        macros::enum_set::enum_set_inner(&ast).unwrap_or_else(|error| error.to_compile_error());
+    debug_print_generated(&ast, &toks);
+    toks.into()
+}
+
 /// Add a function to enum that allows accessing variants by its discriminant
 ///
 /// This macro adds a standalone function to obtain an enum variant by its discriminant. The macro adds
@@ -550,8 +637,7 @@ pub fn enum_table(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// to allow `match` statements in `const fn`. The no additional data requirement is due to the
 /// inability to use `Default::default()` in a `const fn`.
 ///
-/// You cannot derive `FromRepr` on any type with a lifetime bound (`<'a>`) because the function would surely
-/// create [unbounded lifetimes](https://doc.rust-lang.org/nightly/nomicon/unbounded-lifetimes.html).
+/// An enum with lifetime parameters is supported when its payloads can be default constructed for those lifetimes.
 ///
 /// ```
 ///
@@ -692,7 +778,7 @@ pub fn from_repr(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// assert_eq!("Danger color.", c.get_documentation().unwrap());
 /// assert_eq!(["Red"], c.get_serializations());
 /// ```
-#[proc_macro_derive(EnumMessage, attributes(magic))]
+#[proc_macro_derive(EnumMessage, attributes(magic, serde))]
 pub fn enum_messages(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
 
@@ -764,6 +850,9 @@ pub fn enum_properties(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 /// By default, the generated enum has the following derives: `Clone, Copy, Debug, PartialEq, Eq`.
 /// You can add additional derives using the `#[magic_discriminants(derive(AdditionalDerive))]`
 /// attribute.
+/// Use `#[magic_discriminants(non_exhaustive)]` or `#[magic_discriminants(doc = "...")]`
+/// to attach attributes to the generated enum. A source `#[default]` variant also supplies
+/// the generated enum's `Default` unless a variant has `#[magic_discriminants(default)]`.
 ///
 /// Note, the variant attributes passed to the discriminant enum are filtered to avoid compilation
 /// errors due to the derives mismatches, thus only `#[doc]`, `#[cfg]`, `#[allow]`, and `#[deny]`
@@ -938,12 +1027,14 @@ pub fn enum_count(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 #[proc_macro_derive(IntoVariants, attributes(magic))]
 pub fn into_variants(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
-    let toks = macros::into_variants::into_variants_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
+    let toks = macros::into_variants::into_variants_inner(&ast)
+        .unwrap_or_else(|err| err.to_compile_error());
     debug_print_generated(&ast, &toks);
     toks.into()
 }
 
-/// Implements an `PartialEq` trait for Enum -> Enum, Enum -> Variants and Variants -> Enum
+/// Implements `PartialEq` for the enum and in both directions with each payload type.
+/// Each variant must be a single-field tuple variant with a distinct payload type.
 ///
 /// ```
 /// use magic_utils_macros::EnumPartialEq;
@@ -963,11 +1054,16 @@ pub fn into_variants(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// assert_ne!(30i32, A::B(true));
 /// assert_ne!(A::I(10i32), false);
 /// assert_ne!(false, A::I(10i32));
+/// assert_eq!(A::I(10), A::I(10));
+/// assert_ne!(A::I(10), A::I(20));
+/// assert_ne!(A::B(true), A::I(10));
+/// assert_ne!(A::I(10), A::B(true));
 /// ```
 #[proc_macro_derive(EnumPartialEq)]
 pub fn enum_partial_eq(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = syn::parse_macro_input!(input as DeriveInput);
-    let toks = macros::enum_eq::enum_partial_eq_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
+    let toks =
+        macros::enum_eq::enum_partial_eq_inner(&ast).unwrap_or_else(|err| err.to_compile_error());
     debug_print_generated(&ast, &toks);
     toks.into()
 }

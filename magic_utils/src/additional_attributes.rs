@@ -50,6 +50,47 @@
 //! - You can also apply the `#[magic(ascii_case_insensitive)]` attribute to the enum,
 //!   and this has the same effect of applying it to every variant.
 //!
+//! - `#[magic(infallible)]` on an `EnumString` enum enables `From<&str>` and sets the
+//!   `FromStr` and `TryFrom<&str>` error types to `core::convert::Infallible`. It requires
+//!   one enabled `#[magic(default)]` fallback and disallows custom parse error attributes.
+//!
+//!   ```compile_fail
+//!   use magic_utils::EnumString;
+//!   #[derive(EnumString)]
+//!   #[magic(infallible)]
+//!   enum MissingFallback { Known }
+//!   ```
+//!
+//!   ```compile_fail
+//!   use magic_utils::{EnumString, ParseError};
+//!   #[derive(EnumString)]
+//!   #[magic(infallible, parse_err_ty = ParseError)]
+//!   enum ConflictingError { #[magic(default)] Other(String) }
+//!   ```
+//!
+//! - `#[magic(strict_aliases)]` on an `EnumString` enum reports overlapping aliases of
+//!   different enabled variants at compile time. The check accounts for ASCII case folding,
+//!   works with both lookup backends, and allows repeated aliases of a single variant.
+//!
+//! - `#[magic(serde)]` reads Serde's enum-level `rename_all` and variant-level `rename` and
+//!   `alias` attributes. String output uses serialization names, while `EnumString` and
+//!   `EnumMessage::get_serializations` use deserialization names and aliases. Explicit
+//!   Magic Utils variant names take precedence. Magic Utils case conversion takes precedence
+//!   over Serde case conversion. Serde aliases are still accepted with Magic Utils names.
+//!   Use Serde's own derives to serialize or deserialize values and fields.
+//!
+//!   ```compile_fail
+//!   use magic_utils::EnumString;
+//!   #[derive(EnumString, serde::Deserialize)]
+//!   #[magic(serde, strict_aliases)]
+//!   enum ConflictingAlias {
+//!       #[serde(alias = "old")]
+//!       First,
+//!       #[magic(serialize = "old")]
+//!       Second,
+//!   }
+//!   ```
+//!
 //! ## Attributes on Variants
 //!
 //! Custom attributes are applied to a variant by adding `#[magic(parameter="value")]` to the variant.

@@ -36,7 +36,7 @@ pub fn enum_message_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
         // You can't disable getting the serializations.
         {
             let serialization_variants =
-                variant_properties.get_serializations(type_properties.case_style);
+                variant_properties.get_serializations(variant, &type_properties)?;
 
             let count = serialization_variants.len();
             serializations.push(quote! {

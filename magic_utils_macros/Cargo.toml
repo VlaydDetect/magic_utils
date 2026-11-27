@@ -11,7 +11,7 @@ proc-macro = true
 heck = "0.5.0"
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "2", features = ["parsing", "extra-traits"] }
+syn = { version = "3", features = ["parsing", "extra-traits"] }
 
 [dev-dependencies]
 magic_utils = { path = "../magic_utils", version = "0.1.1" }

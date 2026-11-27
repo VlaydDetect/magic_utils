@@ -10,6 +10,7 @@ phf = { version = "0.13.1", features = ["macros"], optional = true }
 
 [dev-dependencies]
 magic_utils_macros = { path = "../magic_utils_macros", version = "0.1.1" }
+serde = { version = "1", features = ["derive"] }
 
 [features]
 default = ["derive"]

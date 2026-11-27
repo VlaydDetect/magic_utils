@@ -1,7 +1,7 @@
-use proc_macro2::{Span, TokenStream, TokenTree};
-use quote::{quote, ToTokens};
+use proc_macro2::{Span, TokenStream};
+use quote::quote;
 use syn::parse_quote;
-use syn::{Data, DeriveInput, Fields};
+use syn::{Data, DeriveInput, Fields, Meta};
 
 use crate::helpers::{magic_discriminants_passthrough_error, non_enum_error, HasTypeProperties};
 
@@ -24,18 +24,7 @@ pub fn enum_discriminants_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
     let type_properties = ast.get_type_properties()?;
     let magic_module_path = type_properties.crate_module_path();
 
-    let derives = type_properties.discriminant_derives;
-
-    let derives = quote! {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, #(#derives),*)]
-    };
-
-    // Create #[doc] attrs for new generated type.
-    let docs = type_properties.discriminant_docs;
-
-    let docs = quote! {
-        #(#[doc = #docs])*
-    };
+    let mut derives = type_properties.discriminant_derives;
 
     // Work out the name
     let default_name = syn::Ident::new(&format!("{}Discriminants", name), Span::call_site());
@@ -44,21 +33,19 @@ pub fn enum_discriminants_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
     let discriminants_vis = type_properties.discriminant_vis.as_ref().unwrap_or(vis);
 
     // Pass through all other attributes
-    let pass_though_attributes = type_properties.discriminant_others;
+    let passthrough_attributes = type_properties.discriminant_others;
 
     let repr = type_properties.enum_repr.map(|repr| quote!(#[repr(#repr)]));
 
-    // Add the variants without fields, but exclude the `magic` meta item
-    let mut discriminants = Vec::new();
+    let mut variant_attributes = Vec::with_capacity(variants.len());
+    let mut explicit_default = false;
+    let mut source_default = false;
     for variant in variants {
-        let ident = &variant.ident;
-        let discriminant = variant
-            .discriminant
-            .as_ref()
-            .map(|(_, expr)| quote!( = #expr));
-
-        // Don't copy across the "magic" meta attribute. Only passthrough the whitelisted
-        // attributes and proxy `#[magic_discriminants(...)]` attributes
+        let inherited_default = variant
+            .attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("default"));
+        source_default |= inherited_default;
         let attrs = variant
             .attrs
             .iter()
@@ -67,34 +54,45 @@ pub fn enum_discriminants_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
                     .iter()
                     .any(|attr_whitelisted| attr.path().is_ident(attr_whitelisted))
             })
-            .map(|attr| {
+            .map(|attr| -> syn::Result<Meta> {
                 if attr.path().is_ident("magic_discriminants") {
-                    let mut ts = attr.meta.require_list()?.to_token_stream().into_iter();
-
-                    // Discard magic_discriminants(...)
-                    let _ = ts.next();
-
-                    let passthrough_group = ts
-                        .next()
-                        .ok_or_else(|| magic_discriminants_passthrough_error(attr))?;
-                    let passthrough_attribute = match passthrough_group {
-                        TokenTree::Group(ref group) => group.stream(),
-                        _ => {
-                            return Err(magic_discriminants_passthrough_error(&passthrough_group));
-                        }
-                    };
-                    if passthrough_attribute.is_empty() {
-                        return Err(magic_discriminants_passthrough_error(&passthrough_group));
-                    }
-                    Ok(quote! { #[#passthrough_attribute] })
+                    let meta = attr.parse_args::<Meta>().map_err(|error| {
+                        let mut diagnostic = magic_discriminants_passthrough_error(attr);
+                        diagnostic.combine(error);
+                        diagnostic
+                    })?;
+                    explicit_default |= meta.path().is_ident("default");
+                    Ok(meta)
                 } else {
-                    Ok(attr.to_token_stream())
+                    Ok(attr.meta.clone())
                 }
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<syn::Result<Vec<_>>>()?;
 
-        discriminants.push(quote! { #(#attrs)* #ident #discriminant});
+        variant_attributes.push((inherited_default, attrs));
     }
+
+    let derives_default = derives.iter().any(|path| {
+        path.segments
+            .last()
+            .is_some_and(|segment| segment.ident == "Default")
+    });
+    if source_default && !derives_default {
+        derives.push(parse_quote!(::core::default::Default));
+    }
+    let discriminants =
+        variants
+            .iter()
+            .zip(variant_attributes)
+            .map(|(variant, (inherited_default, attrs))| {
+                let ident = &variant.ident;
+                let discriminant = variant
+                    .discriminant
+                    .as_ref()
+                    .map(|(_, expr)| quote!( = #expr));
+                let default = (inherited_default && !explicit_default).then(|| quote!(#[default]));
+                quote! { #default #(#[#attrs])* #ident #discriminant }
+            });
 
     // Ideally:
     //
@@ -193,10 +191,9 @@ pub fn enum_discriminants_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
     };
 
     Ok(quote! {
-        #docs
-        #derives
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, #(#derives),*)]
         #repr
-        #(#[ #pass_though_attributes ])*
+        #(#[#passthrough_attributes])*
         #discriminants_vis enum #discriminants_name {
             #(#discriminants),*
         }

@@ -34,8 +34,12 @@ pub fn enum_try_as_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
                     let move_fn_name = format_ident!("try_as_{}", snakify(&variant_name.to_string()));
                     let ref_fn_name = format_ident!("try_as_{}_ref", snakify(&variant_name.to_string()));
                     let mut_fn_name = format_ident!("try_as_{}_mut", snakify(&variant_name.to_string()));
+                    let move_doc = format!("Returns the fields when this is [`Self::{variant_name}`], or `None` otherwise.");
+                    let ref_doc = format!("Borrows the fields when this is [`Self::{variant_name}`], or returns `None` otherwise.");
+                    let mut_doc = format!("Mutably borrows the fields when this is [`Self::{variant_name}`], or returns `None` otherwise.");
 
                     Some(quote! {
+                        #[doc = #move_doc]
                         #[must_use]
                         #[inline]
                         pub fn #move_fn_name(self) -> ::core::option::Option<(#(#types),*)> {
@@ -45,6 +49,7 @@ pub fn enum_try_as_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
                             }
                         }
 
+                        #[doc = #ref_doc]
                         #[must_use]
                         #[inline]
                         pub const fn #ref_fn_name(&self) -> ::core::option::Option<(#(&#types),*)> {
@@ -54,6 +59,7 @@ pub fn enum_try_as_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
                             }
                         }
 
+                        #[doc = #mut_doc]
                         #[must_use]
                         #[inline]
                         pub fn #mut_fn_name(&mut self) -> ::core::option::Option<(#(&mut #types),*)> {

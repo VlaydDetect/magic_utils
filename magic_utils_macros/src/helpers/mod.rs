@@ -5,6 +5,7 @@ pub use self::variant_props::HasMagicVariantProperties;
 pub mod case_style;
 pub mod inner_variant_props;
 mod metadata;
+mod serde_naming;
 pub mod type_props;
 pub mod variant_props;
 

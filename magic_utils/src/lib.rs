@@ -86,11 +86,135 @@ pub trait VariantIterator: Sized {
     fn iter() -> Self::Iterator;
 }
 
+/// Describes the Rust names of an enum's variants.
 pub trait VariantMetadata {
+    /// The number of variants compiled for the current configuration.
     const VARIANT_COUNT: usize;
+    /// Rust variant names in declaration order.
     const VARIANT_NAMES: &'static [&'static str];
 
+    /// The Rust name of the current variant.
     fn variant_name(&self) -> &'static str;
+}
+
+/// Structural information about one variant in the current build.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VariantInfo {
+    name: &'static str,
+    index: usize,
+    description: Option<&'static str>,
+}
+
+impl VariantInfo {
+    /// Creates a descriptor with a zero-based index in declaration order.
+    pub const fn new(name: &'static str, index: usize, description: Option<&'static str>) -> Self {
+        Self {
+            name,
+            index,
+            description,
+        }
+    }
+
+    /// Returns the Rust identifier of the variant.
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+
+    /// Returns the variant's zero-based index in the current build.
+    pub const fn index(self) -> usize {
+        self.index
+    }
+
+    /// Returns the variant's documentation when present.
+    pub const fn description(self) -> Option<&'static str> {
+        self.description
+    }
+}
+
+/// Describes an enum's variants and their positions in declaration order.
+///
+/// The derive of `VariantMetadata` implements this trait for the same enum.
+/// Indices depend on declaration order and the active Rust configuration.
+pub trait EnumMetadata: VariantMetadata {
+    /// The descriptor for every compiled variant, ordered by index.
+    const VARIANT_INFOS: &'static [VariantInfo];
+
+    /// Returns the Rust name of the enum.
+    fn enum_name() -> &'static str;
+
+    /// Returns an index into `Self::VARIANT_INFOS` for the current variant.
+    fn variant_index(&self) -> usize;
+
+    /// Returns the descriptor for the current variant.
+    fn variant_info(&self) -> &'static VariantInfo {
+        &Self::VARIANT_INFOS[self.variant_index()]
+    }
+}
+
+/// Provides the user-defined metadata record associated with each compiled variant.
+///
+/// ```
+/// use magic_utils::{TypedVariantMetadata, VariantMetadata};
+///
+/// struct StatusInfo {
+///     code: u16,
+///     message: &'static str,
+/// }
+///
+/// #[derive(VariantMetadata)]
+/// #[magic(metadata = StatusInfo)]
+/// enum HttpStatus {
+///     #[magic(meta(code = 200, message = "OK"))]
+///     Ok,
+///     #[magic(meta(code = 404, message = "Not Found"))]
+///     NotFound,
+/// }
+///
+/// assert_eq!(HttpStatus::Ok.metadata().code, 200);
+/// assert_eq!(HttpStatus::NotFound.metadata().message, "Not Found");
+/// ```
+///
+/// ```compile_fail
+/// use magic_utils::VariantMetadata;
+/// struct Info { code: u16 }
+/// #[derive(VariantMetadata)]
+/// #[magic(metadata = Info)]
+/// enum MissingMetadata { Value }
+/// ```
+///
+/// ```compile_fail
+/// use magic_utils::VariantMetadata;
+/// struct Info { code: u16 }
+/// #[derive(VariantMetadata)]
+/// #[magic(metadata = Info)]
+/// enum DuplicateMetadata {
+///     #[magic(meta(code = 1), meta(code = 2))]
+///     Value,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use magic_utils::VariantMetadata;
+/// struct Info { code: u16 }
+/// #[derive(VariantMetadata)]
+/// #[magic(metadata = Info)]
+/// enum IncorrectMetadata {
+///     #[magic(meta(code = "not a number"))]
+///     Value,
+/// }
+/// ```
+pub trait TypedVariantMetadata: EnumMetadata {
+    /// The concrete type supplied in `#[magic(metadata = Type)]`.
+    type Metadata: Sync + 'static;
+
+    #[doc(hidden)]
+    /// Returns the static records indexed by the ordinals in `EnumMetadata`.
+    fn metadata_records() -> &'static [Self::Metadata];
+
+    /// Returns the static record for the current variant.
+    fn metadata(&self) -> &'static Self::Metadata {
+        &Self::metadata_records()[self.variant_index()]
+    }
 }
 
 /// Associates additional pieces of information with an Enum. This can be
@@ -156,11 +280,11 @@ pub trait EnumMessage {
 pub trait EnumProperty {
     fn get_str(&self, prop: &str) -> Option<&'static str>;
     fn get_int(&self, _prop: &str) -> Option<i64> {
-        Option::None
+        None
     }
 
     fn get_bool(&self, _prop: &str) -> Option<bool> {
-        Option::None
+        None
     }
 }
 
@@ -192,7 +316,7 @@ pub trait IntoDiscriminant {
 /// enums with inner data in one or more variants. Consider using it alongside
 /// [`EnumDiscriminants`] if you require inner data but still want to have an
 /// static array of variants.
-pub trait VariantArray: ::core::marker::Sized + 'static {
+pub trait VariantArray: Sized + 'static {
     const VARIANTS: &'static [Self];
 }
 
@@ -218,11 +342,14 @@ document_macro_rexports! {
     Display,
     EnumCount,
     EnumDiscriminants,
+    EnumLookup,
+    EnumSet,
     EnumIter,
     EnumMessage,
     EnumProperty,
     EnumString,
     VariantNames,
+    VariantMetadata,
     FromRepr,
     IntoStaticStr,
     VariantArray,

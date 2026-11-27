@@ -1,6 +1,7 @@
-use proc_macro2::TokenStream;
+use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use syn::{parse_quote, Data, DeriveInput, Fields, Path};
+use std::collections::{HashMap, HashSet};
+use syn::{Data, DeriveInput, Fields, LitStr};
 
 use crate::helpers::{
     missing_parse_err_attr_error, non_enum_error, occurrence_error, HasInnerVariantProperties,
@@ -17,29 +18,13 @@ pub fn from_string_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
 
     let type_properties = ast.get_type_properties()?;
     let magic_module_path = type_properties.crate_module_path();
+    let input = Ident::new("__magic_input", Span::mixed_site());
 
     let mut default_kw = None;
-    let (mut default_err_ty, mut default) = match (
-        type_properties.parse_err_ty,
-        type_properties.parse_err_fn,
-    ) {
-        (None, None) => (
-            quote! { #magic_module_path::ParseError },
-            quote! { ::core::result::Result::Err(#magic_module_path::ParseError::VariantNotFound) },
-        ),
-        (Some(ty), Some(f)) => {
-            let ty_path: Path = parse_quote!(#ty);
-            let fn_path: Path = parse_quote!(#f);
-
-            (
-                quote! { #ty_path },
-                quote! { ::core::result::Result::Err(#fn_path(s)) },
-            )
-        }
-        _ => return Err(missing_parse_err_attr_error()),
-    };
+    let mut fallback = None;
     let mut phf_exact_match_arms = Vec::new();
     let mut standard_match_arms = Vec::new();
+    let mut checked_aliases = type_properties.strict_aliases.map(|_| HashMap::new());
     for variant in variants {
         let ident = &variant.ident;
         let variant_properties = variant.get_variant_properties()?;
@@ -54,27 +39,19 @@ pub fn from_string_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
             }
 
             default_kw = Some(kw);
-            default_err_ty = quote! { #magic_module_path::ParseError };
-
-            match &variant.fields {
+            fallback = Some(match &variant.fields {
                 Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                    default = quote! {
-                        ::core::result::Result::Ok(#name::#ident(s.into()))
-                    };
+                    quote! { #name::#ident(::core::convert::Into::into(#input)) }
                 }
-                Fields::Named(ref f) if f.named.len() == 1 => {
-                    let field_name = f.named.last().unwrap().ident.as_ref().unwrap();
-                    default = quote! {
-                        ::core::result::Result::Ok(#name::#ident { #field_name : s.into() } )
-                    };
+                Fields::Named(fields) if fields.named.len() == 1 => {
+                    let field = &fields.named[0].ident;
+                    quote! { #name::#ident { #field: ::core::convert::Into::into(#input) } }
                 }
-                _ => {
-                    return Err(syn::Error::new_spanned(
-                        variant,
-                        "Default only works on newtype structs with a single String field",
-                    ))
-                }
-            }
+                _ => return Err(syn::Error::new_spanned(
+                    variant,
+                    "EnumString fallback requires a variant with one field convertible from &str",
+                )),
+            });
 
             continue;
         }
@@ -118,31 +95,74 @@ pub fn from_string_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
             .unwrap_or(type_properties.ascii_case_insensitive);
 
         // If we don't have any custom variants, add the default serialized name.
-        for serialization in variant_properties.get_serializations(type_properties.case_style) {
-            if type_properties.use_phf {
-                phf_exact_match_arms.push(quote! { #serialization => #name::#ident #params, });
+        let mut phf_keys = HashSet::new();
+        for serialization in variant_properties.get_serializations(variant, &type_properties)? {
+            if let Some(groups) = &mut checked_aliases {
+                if !check_alias(groups, ident, &serialization, is_ascii_case_insensitive)? {
+                    continue;
+                }
+            }
 
+            if type_properties.use_phf {
+                let dedup = checked_aliases.is_some() || type_properties.serde_naming.is_some();
+                let mut keys = vec![serialization.clone()];
                 if is_ascii_case_insensitive {
                     // Store the lowercase and UPPERCASE variants in the phf map to capture
                     let ser_string = serialization.value();
 
-                    let lower =
-                        syn::LitStr::new(&ser_string.to_ascii_lowercase(), serialization.span());
-                    let upper =
-                        syn::LitStr::new(&ser_string.to_ascii_uppercase(), serialization.span());
-                    phf_exact_match_arms.push(quote! { #lower => #name::#ident #params, });
-                    phf_exact_match_arms.push(quote! { #upper => #name::#ident #params, });
-                    standard_match_arms.push(quote! { s if s.eq_ignore_ascii_case(#serialization) => #name::#ident #params, });
+                    keys.push(LitStr::new(
+                        &ser_string.to_ascii_lowercase(),
+                        serialization.span(),
+                    ));
+                    keys.push(LitStr::new(
+                        &ser_string.to_ascii_uppercase(),
+                        serialization.span(),
+                    ));
+                    standard_match_arms.push(quote! { _ if #input.eq_ignore_ascii_case(#serialization) => #name::#ident #params, });
+                }
+                for key in keys {
+                    if !dedup || phf_keys.insert(key.value()) {
+                        phf_exact_match_arms.push(quote! { #key => #name::#ident #params, });
+                    }
                 }
             } else {
                 standard_match_arms.push(if !is_ascii_case_insensitive {
                     quote! { #serialization => #name::#ident #params, }
                 } else {
-                    quote! { s if s.eq_ignore_ascii_case(#serialization) => #name::#ident #params, }
+                    quote! { _ if #input.eq_ignore_ascii_case(#serialization) => #name::#ident #params, }
                 });
             }
         }
     }
+
+    let error_type = if let Some(infallible) = type_properties.infallible {
+        if type_properties.parse_err_ty.is_some() || type_properties.parse_err_fn.is_some() {
+            return Err(syn::Error::new_spanned(
+                infallible,
+                "EnumString infallible cannot be combined with parse_err_ty or parse_err_fn",
+            ));
+        }
+        if fallback.is_none() {
+            return Err(syn::Error::new_spanned(
+                infallible,
+                "EnumString infallible requires an enabled #[magic(default)] variant",
+            ));
+        }
+        quote! { ::core::convert::Infallible }
+    } else {
+        match (&type_properties.parse_err_ty, &type_properties.parse_err_fn) {
+            (None, None) => quote! { #magic_module_path::ParseError },
+            (Some(ty), factory) if factory.is_some() || fallback.is_some() => quote! { #ty },
+            _ => return Err(missing_parse_err_attr_error()),
+        }
+    };
+    let default = if let Some(fallback) = fallback {
+        quote! { ::core::result::Result::Ok(#fallback) }
+    } else if let Some(factory) = &type_properties.parse_err_fn {
+        quote! { ::core::result::Result::Err(#factory(#input)) }
+    } else {
+        quote! { ::core::result::Result::Err(#magic_module_path::ParseError::VariantNotFound) }
+    };
 
     let phf_body = if phf_exact_match_arms.is_empty() {
         quote!()
@@ -152,7 +172,7 @@ pub fn from_string_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
             static PHF: phf::Map<&'static str, #name> = phf::phf_map! {
                 #(#phf_exact_match_arms)*
             };
-            if let Some(value) = PHF.get(s).cloned() {
+            if let ::core::option::Option::Some(value) = PHF.get(#input).cloned() {
                 return ::core::result::Result::Ok(value);
             }
         }
@@ -162,7 +182,7 @@ pub fn from_string_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
         default
     } else {
         quote! {
-            ::core::result::Result::Ok(match s {
+            ::core::result::Result::Ok(match #input {
                 #(#standard_match_arms)*
                 _ => return #default,
             })
@@ -173,46 +193,115 @@ pub fn from_string_inner(ast: &DeriveInput) -> syn::Result<TokenStream> {
         #[allow(clippy::use_self)]
         #[automatically_derived]
         impl #impl_generics ::core::str::FromStr for #name #ty_generics #where_clause {
-            type Err = #default_err_ty;
+            type Err = #error_type;
 
             #[inline]
-            fn from_str(s: &str) -> ::core::result::Result< #name #ty_generics , <Self as ::core::str::FromStr>::Err> {
+            fn from_str(#input: &str) -> ::core::result::Result< #name #ty_generics , <Self as ::core::str::FromStr>::Err> {
                 #phf_body
                 #standard_match_body
             }
         }
     };
-    let try_from_str = try_from_str(
-        name,
-        &impl_generics,
-        &ty_generics,
-        where_clause,
-        &default_err_ty,
-    );
+    let conversion = if type_properties.infallible.is_some() {
+        let error = Ident::new("__magic_error", Span::mixed_site());
+        quote! {
+            #[automatically_derived]
+            impl #impl_generics ::core::convert::From<&str> for #name #ty_generics #where_clause {
+                #[inline]
+                fn from(#input: &str) -> Self {
+                    match <Self as ::core::str::FromStr>::from_str(#input) {
+                        ::core::result::Result::Ok(value) => value,
+                        ::core::result::Result::Err(#error) => match #error {},
+                    }
+                }
+            }
+        }
+    } else {
+        quote! {
+            #[automatically_derived]
+            impl #impl_generics ::core::convert::TryFrom<&str> for #name #ty_generics #where_clause {
+                type Error = #error_type;
+
+                #[inline]
+                fn try_from(#input: &str) -> ::core::result::Result<Self, Self::Error> {
+                    <Self as ::core::str::FromStr>::from_str(#input)
+                }
+            }
+        }
+    };
 
     Ok(quote! {
         #from_str
-        #try_from_str
+        #conversion
     })
 }
 
-fn try_from_str(
-    name: &proc_macro2::Ident,
-    impl_generics: &syn::ImplGenerics,
-    ty_generics: &syn::TypeGenerics,
-    where_clause: Option<&syn::WhereClause>,
-    default_err_ty: &TokenStream,
-) -> TokenStream {
-    quote! {
-        #[allow(clippy::use_self)]
-        #[automatically_derived]
-        impl #impl_generics ::core::convert::TryFrom<&str> for #name #ty_generics #where_clause {
-            type Error = #default_err_ty;
+struct CheckedAlias<'a> {
+    variant: &'a Ident,
+    spelling: LitStr,
+    ascii_case_insensitive: bool,
+}
 
-            #[inline]
-            fn try_from(s: &str) -> ::core::result::Result< #name #ty_generics , <Self as ::core::convert::TryFrom<&str>>::Error> {
-                ::core::str::FromStr::from_str(s)
-            }
+fn check_alias<'a>(
+    groups: &mut HashMap<String, Vec<CheckedAlias<'a>>>,
+    variant: &'a Ident,
+    spelling: &LitStr,
+    ascii_case_insensitive: bool,
+) -> syn::Result<bool> {
+    let value = spelling.value();
+    let group = groups.entry(value.to_ascii_lowercase()).or_default();
+    for previous in group.iter() {
+        let overlaps = ascii_case_insensitive
+            || previous.ascii_case_insensitive
+            || previous.spelling.value() == value;
+        if !overlaps {
+            continue;
+        }
+        if previous.variant == variant {
+            return Ok(false);
+        }
+        let mut error = syn::Error::new_spanned(
+            spelling,
+            format!(
+                "EnumString alias `{value}` for `{variant}` overlaps with `{}`",
+                previous.variant
+            ),
+        );
+        error.combine(syn::Error::new_spanned(
+            &previous.spelling,
+            "conflicting alias declared here",
+        ));
+        return Err(error);
+    }
+    group.push(CheckedAlias {
+        variant,
+        spelling: spelling.clone(),
+        ascii_case_insensitive,
+    });
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::from_string_inner;
+    use syn::parse_quote;
+
+    #[test]
+    fn strict_mode_reports_both_exact_or_case_folded_aliases() {
+        for input in [
+            parse_quote! {
+                #[magic(strict_aliases)]
+                enum Value { #[magic(serialize = "GET")] A, #[magic(serialize = "GET")] B }
+            },
+            parse_quote! {
+                #[magic(strict_aliases, use_phf)]
+                enum Value { #[magic(serialize = "GET")] A, #[magic(serialize = "get", ascii_case_insensitive)] B }
+            },
+        ] {
+            let errors: Vec<_> = from_string_inner(&input).unwrap_err().into_iter().collect();
+            assert_eq!(errors.len(), 2);
+            assert!(errors[0].to_string().contains("overlaps"));
+            assert_eq!(errors[1].to_string(), "conflicting alias declared here");
         }
     }
 }
